@@ -5,8 +5,8 @@ using HyperRunner3D.Core;
 namespace HyperRunner3D.UI
 {
     /// <summary>
-    /// Subscribes to GameManager events to update HUD and switch Menu/Pause/GameOver panels.
-    /// Uses legacy Unity UI Text (works out-of-the-box without TextMeshPro imports).
+    /// Subscribes to GameManager events (Observer pattern) to update HUD, power-up status,
+    /// and switch Menu/Pause/GameOver panels.
     /// </summary>
     public class UIManager : MonoBehaviour
     {
@@ -19,44 +19,39 @@ namespace HyperRunner3D.UI
         [Header("HUD Text")]
         [SerializeField] private Text scoreText;
         [SerializeField] private Text coinsText;
+        [SerializeField] private Text speedText;
+        [SerializeField] private Text powerUpText;
 
         [Header("Game Over Text")]
         [SerializeField] private Text finalScoreText;
         [SerializeField] private Text highScoreText;
 
-        private void OnEnable()
-        {
-            if (GameManager.Instance == null) return;
-            GameManager.Instance.OnStateChanged += HandleStateChanged;
-            GameManager.Instance.OnScoreChanged += HandleScoreChanged;
-            GameManager.Instance.OnCoinsChanged += HandleCoinsChanged;
-        }
-
         private void Start()
         {
             if (GameManager.Instance != null)
             {
-                // Ensure subscription if GameManager Awake ran after OnEnable
-                GameManager.Instance.OnStateChanged -= HandleStateChanged;
-                GameManager.Instance.OnScoreChanged -= HandleScoreChanged;
-                GameManager.Instance.OnCoinsChanged -= HandleCoinsChanged;
-
                 GameManager.Instance.OnStateChanged += HandleStateChanged;
                 GameManager.Instance.OnScoreChanged += HandleScoreChanged;
                 GameManager.Instance.OnCoinsChanged += HandleCoinsChanged;
+                GameManager.Instance.OnSpeedChanged += HandleSpeedChanged;
+                GameManager.Instance.OnPowerUpChanged += HandlePowerUpChanged;
 
                 HandleStateChanged(GameManager.Instance.CurrentState);
                 HandleScoreChanged(GameManager.Instance.Score);
                 HandleCoinsChanged(GameManager.Instance.Coins);
+                HandleSpeedChanged(GameManager.Instance.SpeedMultiplier);
+                HandlePowerUpChanged(GameManager.Instance.HasShield, GameManager.Instance.MagnetTimeRemaining);
             }
         }
 
-        private void OnDisable()
+        private void OnDestroy()
         {
             if (GameManager.Instance == null) return;
             GameManager.Instance.OnStateChanged -= HandleStateChanged;
             GameManager.Instance.OnScoreChanged -= HandleScoreChanged;
             GameManager.Instance.OnCoinsChanged -= HandleCoinsChanged;
+            GameManager.Instance.OnSpeedChanged -= HandleSpeedChanged;
+            GameManager.Instance.OnPowerUpChanged -= HandlePowerUpChanged;
         }
 
         private void HandleStateChanged(GameState state)
@@ -83,7 +78,21 @@ namespace HyperRunner3D.UI
             if (coinsText != null) coinsText.text = $"Coins: {newCoins}";
         }
 
-        // Hook these to Unity UI Button OnClick()
+        private void HandleSpeedChanged(float multiplier)
+        {
+            if (speedText != null) speedText.text = $"Speed: {multiplier:F1}x";
+        }
+
+        private void HandlePowerUpChanged(bool hasShield, float magnetTime)
+        {
+            if (powerUpText == null) return;
+
+            string status = "";
+            if (hasShield) status += "[SHIELD] ";
+            if (magnetTime > 0f) status += $"[MAGNET {magnetTime:F1}s]";
+            powerUpText.text = status.Trim();
+        }
+
         public void OnPlayButtonClicked() => GameManager.Instance?.StartGame();
         public void OnPauseButtonClicked() => GameManager.Instance?.TogglePause();
         public void OnRestartButtonClicked() => GameManager.Instance?.RestartGame();

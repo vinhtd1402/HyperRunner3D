@@ -13,8 +13,8 @@ namespace HyperRunner3D.Core
     }
 
     /// <summary>
-    /// Central singleton managing game state, score, coins, and high-score persistence.
-    /// Uses C# events (Observer pattern) so UI stays decoupled from gameplay logic.
+    /// Central singleton managing game state, score, coins, power-ups, and high-score persistence.
+    /// Uses C# events (Observer pattern) so UI and audio stay decoupled from gameplay logic.
     /// </summary>
     public class GameManager : MonoBehaviour
     {
@@ -26,10 +26,17 @@ namespace HyperRunner3D.Core
         public int Score { get; private set; }
         public int Coins { get; private set; }
         public int HighScore { get; private set; }
+        public float SpeedMultiplier { get; private set; } = 1f;
+
+        public bool HasShield { get; private set; }
+        public float MagnetTimeRemaining { get; private set; }
+        public bool IsMagnetActive => MagnetTimeRemaining > 0f;
 
         public event Action<GameState> OnStateChanged;
         public event Action<int> OnScoreChanged;
         public event Action<int> OnCoinsChanged;
+        public event Action<float> OnSpeedChanged;
+        public event Action<bool, float> OnPowerUpChanged;
 
         private void Awake()
         {
@@ -48,12 +55,30 @@ namespace HyperRunner3D.Core
             Time.timeScale = 1f;
         }
 
+        private void Update()
+        {
+            if (CurrentState != GameState.Playing) return;
+
+            if (MagnetTimeRemaining > 0f)
+            {
+                MagnetTimeRemaining = Mathf.Max(0f, MagnetTimeRemaining - Time.deltaTime);
+                OnPowerUpChanged?.Invoke(HasShield, MagnetTimeRemaining);
+            }
+        }
+
         public void StartGame()
         {
             Score = 0;
             Coins = 0;
+            SpeedMultiplier = 1f;
+            HasShield = false;
+            MagnetTimeRemaining = 0f;
+
             OnScoreChanged?.Invoke(Score);
             OnCoinsChanged?.Invoke(Coins);
+            OnSpeedChanged?.Invoke(SpeedMultiplier);
+            OnPowerUpChanged?.Invoke(HasShield, MagnetTimeRemaining);
+
             Time.timeScale = 1f;
             SetState(GameState.Playing);
         }
@@ -83,6 +108,7 @@ namespace HyperRunner3D.Core
                 PlayerPrefs.Save();
             }
 
+            AudioManager.Instance?.PlayGameOver();
             Time.timeScale = 1f;
             SetState(GameState.GameOver);
         }
@@ -96,11 +122,18 @@ namespace HyperRunner3D.Core
         public void UpdateDistanceScore(int distanceScore)
         {
             if (CurrentState != GameState.Playing) return;
-            if (distanceScore > Score)
+            int totalWithCoins = distanceScore + Coins * 10;
+            if (totalWithCoins > Score)
             {
-                Score = distanceScore;
+                Score = totalWithCoins;
                 OnScoreChanged?.Invoke(Score);
             }
+        }
+
+        public void UpdateSpeedMultiplier(float multiplier)
+        {
+            SpeedMultiplier = multiplier;
+            OnSpeedChanged?.Invoke(SpeedMultiplier);
         }
 
         public void AddCoin(int amount = 1)
@@ -108,8 +141,32 @@ namespace HyperRunner3D.Core
             if (CurrentState != GameState.Playing) return;
             Coins += amount;
             Score += 10 * amount;
+            AudioManager.Instance?.PlayCoin();
             OnCoinsChanged?.Invoke(Coins);
             OnScoreChanged?.Invoke(Score);
+        }
+
+        public void ActivateShield()
+        {
+            HasShield = true;
+            AudioManager.Instance?.PlayPowerUp();
+            OnPowerUpChanged?.Invoke(HasShield, MagnetTimeRemaining);
+        }
+
+        public bool TryConsumeShield()
+        {
+            if (!HasShield) return false;
+            HasShield = false;
+            AudioManager.Instance?.PlayShieldBreak();
+            OnPowerUpChanged?.Invoke(HasShield, MagnetTimeRemaining);
+            return true;
+        }
+
+        public void ActivateMagnet(float duration = 6f)
+        {
+            MagnetTimeRemaining = duration;
+            AudioManager.Instance?.PlayPowerUp();
+            OnPowerUpChanged?.Invoke(HasShield, MagnetTimeRemaining);
         }
 
         private void SetState(GameState newState)

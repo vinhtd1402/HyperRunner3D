@@ -6,21 +6,26 @@ namespace HyperRunner3D.World
 {
     /// <summary>
     /// Spawns endless ground tiles ahead of the player and recycles passed tiles
-    /// using ObjectPool, placing randomized obstacles and coins on 3 lanes.
+    /// using ObjectPools, placing low/high obstacles, coin lines, and occasional power-ups.
     /// </summary>
     public class TrackManager : MonoBehaviour
     {
         [Header("References")]
         [SerializeField] private Transform player;
         [SerializeField] private ObjectPool tilePool;
-        [SerializeField] private ObjectPool obstaclePool;
+        [SerializeField] private ObjectPool obstacleLowPool;
+        [SerializeField] private ObjectPool obstacleHighPool;
         [SerializeField] private ObjectPool coinPool;
+        [SerializeField] private ObjectPool magnetPool;
+        [SerializeField] private ObjectPool shieldPool;
 
         [Header("Track Settings")]
         [SerializeField] private float tileLength = 20f;
-        [SerializeField] private int initialTiles = 6;
+        [SerializeField] private int initialTiles = 7;
         [SerializeField] private int safeStartTiles = 2;
         [SerializeField] private float laneDistance = 3f;
+        [Range(0f, 1f)]
+        [SerializeField] private float powerUpSpawnChance = 0.2f;
 
         private readonly Queue<SpawnedTile> _activeTiles = new Queue<SpawnedTile>();
         private float _nextSpawnZ;
@@ -29,8 +34,7 @@ namespace HyperRunner3D.World
         private class SpawnedTile
         {
             public GameObject Tile;
-            public readonly List<GameObject> Obstacles = new List<GameObject>();
-            public readonly List<GameObject> Coins = new List<GameObject>();
+            public readonly List<(ObjectPool pool, GameObject obj)> PooledObjects = new List<(ObjectPool, GameObject)>();
         }
 
         private void Start()
@@ -58,7 +62,6 @@ namespace HyperRunner3D.World
             GameObject tileObj = tilePool.Get(new Vector3(0f, 0f, _nextSpawnZ), Quaternion.identity);
             var spawned = new SpawnedTile { Tile = tileObj };
 
-            // Leave initial tiles safe so player doesn't die immediately
             if (_spawnedTileCount >= safeStartTiles)
             {
                 PopulateTile(spawned, _nextSpawnZ);
@@ -71,19 +74,47 @@ namespace HyperRunner3D.World
 
         private void PopulateTile(SpawnedTile spawned, float tileZ)
         {
-            // Spawn 1 or 2 obstacles on random lanes (always leave at least 1 lane free!)
-            int obstacleLane = Random.Range(0, 3);
-            int coinLane = (obstacleLane + Random.Range(1, 3)) % 3;
+            // Pick 1 or 2 obstacle lanes while always guaranteeing at least 1 free lane
+            int safeLane = Random.Range(0, 3);
+            int obstacleCount = Random.value > 0.55f ? 2 : 1;
+            int spawnedObstacles = 0;
 
-            Vector3 obstaclePos = new Vector3((obstacleLane - 1) * laneDistance, 0.5f, tileZ + tileLength * 0.5f);
-            spawned.Obstacles.Add(obstaclePool.Get(obstaclePos, Quaternion.identity));
-
-            // Spawn a row of 3 coins on a safe lane
-            for (int i = 0; i < 3; i++)
+            for (int lane = 0; lane < 3; lane++)
             {
-                float coinZ = tileZ + 4f + i * 3f;
-                Vector3 coinPos = new Vector3((coinLane - 1) * laneDistance, 1f, coinZ);
-                spawned.Coins.Add(coinPool.Get(coinPos, Quaternion.identity));
+                if (lane == safeLane || spawnedObstacles >= obstacleCount) continue;
+
+                bool useHighBarrier = obstacleHighPool != null && Random.value > 0.5f;
+                ObjectPool poolToUse = useHighBarrier ? obstacleHighPool : obstacleLowPool;
+                if (poolToUse == null) continue;
+
+                float yPos = useHighBarrier ? 1.5f : 0.6f;
+                Vector3 obsPos = new Vector3((lane - 1) * laneDistance, yPos, tileZ + tileLength * 0.5f);
+                GameObject obs = poolToUse.Get(obsPos, Quaternion.identity);
+                spawned.PooledObjects.Add((poolToUse, obs));
+                spawnedObstacles++;
+            }
+
+            // Spawn coins on the guaranteed safe lane
+            if (coinPool != null)
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    float coinZ = tileZ + 4f + i * 3f;
+                    Vector3 coinPos = new Vector3((safeLane - 1) * laneDistance, 0.9f, coinZ);
+                    spawned.PooledObjects.Add((coinPool, coinPool.Get(coinPos, Quaternion.identity)));
+                }
+            }
+
+            // Occasional Power-up at the end of the safe lane
+            if (Random.value < powerUpSpawnChance)
+            {
+                bool spawnMagnet = Random.value > 0.5f;
+                ObjectPool puPool = spawnMagnet ? magnetPool : shieldPool;
+                if (puPool != null)
+                {
+                    Vector3 puPos = new Vector3((safeLane - 1) * laneDistance, 1.0f, tileZ + 15f);
+                    spawned.PooledObjects.Add((puPool, puPool.Get(puPos, Quaternion.identity)));
+                }
             }
         }
 
@@ -91,11 +122,11 @@ namespace HyperRunner3D.World
         {
             SpawnedTile oldest = _activeTiles.Dequeue();
 
-            foreach (GameObject obs in oldest.Obstacles)
-                obstaclePool.Return(obs);
-
-            foreach (GameObject coin in oldest.Coins)
-                coinPool.Return(coin);
+            foreach (var (pool, obj) in oldest.PooledObjects)
+            {
+                if (pool != null && obj != null)
+                    pool.Return(obj);
+            }
 
             tilePool.Return(oldest.Tile);
         }
